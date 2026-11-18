@@ -1,0 +1,7 @@
+.DS_Store
+.local/
+runs.jsonl
+*.log
+*.review.md
+.env
+.env.*
