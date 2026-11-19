@@ -80,7 +80,7 @@ fi
 sandbox="${sandbox:-read-only}"
 [ "$reviewer" = "нет" ] && reviewer=""
 
-[ -n "$model" ] && [ -n "$out" ] || die "укажите модель в .local/model, через -m или в маршруте и задайте -o"
+[ -n "$out" ] || die "нужен файл ответа (-o)"
 [ -n "$effort" ] || [ -n "$resume" ] || die "нужен -e (или -p)"
 case "${effort:-low}" in low|medium|high|xhigh|max) ;; *) die "effort $effort не поддерживается" ;; esac
 case "$sandbox" in read-only|workspace-write|danger-full-access) ;; *) die "песочница $sandbox не разрешена" ;; esac
@@ -114,7 +114,8 @@ command -v cygpath >/dev/null && dir="$(cygpath -l -m "$dir")"
 run_once() {
   local role="$1" m="$2" e="$3" answer="$4" mode="$5"
   local id; id="$(date +%Y%m%d-%H%M%S)-$RANDOM"
-  local args=(--json -m "$m" --skip-git-repo-check -o "$answer")
+  local args=(--json --skip-git-repo-check -o "$answer")
+  [ -z "$m" ] || args+=(-m "$m")
   [ -n "$e" ] && args+=(-c "model_reasoning_effort=\"$e\"")
   rm -f "$answer"
   local start=$SECONDS code
@@ -144,7 +145,7 @@ run_once() {
   bytes=0; [ -f "$answer" ] && bytes="$(wc -c < "$answer" | tr -d ' ')"
   # Несохранённую сессию продолжить нельзя: её ID не показываем.
   [ "$keep" = "yes" ] || [ "$mode" = "resume" ] || thread=""
-  "$python_bin" - "$runs" "$id" "$role" "${route:-}" "$m" "${e:-}" "$sandbox" "${search:-}" "$mode" "$status" "$sec" "${inp:-0}" "${cached:-0}" "${outp:-0}" "$bytes" "${thread:-}" "${brief:-}" "$answer" <<'PY'
+  "$python_bin" - "$runs" "$id" "$role" "${route:-}" "${m:-cli-default}" "${e:-}" "$sandbox" "${search:-}" "$mode" "$status" "$sec" "${inp:-0}" "${cached:-0}" "${outp:-0}" "$bytes" "${thread:-}" "${brief:-}" "$answer" <<'PY'
 import json, sys, datetime
 k = "file id role route model effort sandbox search mode status sec in_tokens cached_tokens out_tokens answer_bytes thread brief answer".split()
 r = dict(zip(k, sys.argv[1:]))
@@ -155,7 +156,7 @@ r["ts"] = datetime.datetime.now().isoformat(timespec="seconds")
 with open(path, "a", encoding="utf-8") as f:
     f.write(json.dumps(r, ensure_ascii=False) + "\n")
 PY
-  echo "codex-run: $role $status run=$id ${route:+route=$route }model=$m${e:+/$e} ${sec}s tokens=in ${inp:-?} (cached ${cached:-?})/out ${outp:-?} answer=${bytes}B${thread:+ thread=$thread} out=$answer"
+  echo "codex-run: $role $status run=$id ${route:+route=$route }model=${m:-cli-default}${e:+/$e} ${sec}s tokens=in ${inp:-?} (cached ${cached:-?})/out ${outp:-?} answer=${bytes}B${thread:+ thread=$thread} out=$answer"
   [ "$status" = ok ] || echo "codex-run: подробности в $answer.log" >&2
   return "$code"
 }

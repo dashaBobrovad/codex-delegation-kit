@@ -1,4 +1,3 @@
-model: gpt-6.1-terra
 effort: high
 sandbox: read-only
 search: нет
