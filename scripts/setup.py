@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Connect this clone to ordinary Claude Code sessions for the current user."""
+"""Connect this clone to Claude Code or Codex sessions for the current user."""
 import argparse
 import json
 import os
@@ -35,7 +35,7 @@ def edit_block(original, new):
     if START not in original and END not in original:
         return original + ("\n\n" if original else "") + new if new else original
     if original.count(START) != 1 or original.count(END) != 1 or original.index(START) > original.index(END):
-        raise SystemExit("Проверьте границы блока codex-delegation-kit в личном CLAUDE.md.")
+        raise SystemExit("Проверьте границы блока codex-delegation-kit в личных инструкциях.")
     before, tail = original.split(START, 1)
     _, after = tail.split(END, 1)
     return before + new.rstrip("\n") + after
@@ -58,10 +58,45 @@ def managed_block(kit, helper):
 """
 
 
+def configure_codex(disable):
+    config = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+    override = config / "AGENTS.override.md"
+    path = config / "AGENTS.md"
+    # Codex loads the first non-empty global instruction file, override first.
+    if override.is_file() and old_text(override).strip():
+        path = override
+    if disable:
+        paths = [p for p in (path, config / "AGENTS.md", override) if p.exists()]
+        for p in dict.fromkeys(paths):
+            content = old_text(p)
+            if START in content or END in content:
+                save(p, edit_block(content, ""))
+        print("Правило вызова Claude из Codex отключено.")
+        return
+    helper = shlex.quote(str(KIT / "tools/claude-consult.sh"))
+    block = f"""{START}
+# Вызов Claude из Codex
+
+Когда задача требует консультации Claude, вызови Claude Code через CLI из рабочей папки проекта.
+Передай краткое самодостаточное поручение через stdin команды `bash {helper}` и прочитай stdout.
+Передавай только разрешенный для задачи материал. Если нужно прочитать файлы проекта, включая скриншоты, используй `--read-project` и укажи нужные пути. Изменения по результату вносит Codex.
+Не открывай Claude Desktop, браузер или другой чат для отправки поручения, проверки статуса или чтения ответа, в том числе если в старой передаче задачи указан чат приложения.
+При ошибке сообщи причину. Для «Not logged in» проверь `claude auth status` в среде запуска. Если песочница скрывает существующий вход, используй штатное разрешение Codex на CLI вне песочницы в пределах того же поручения. При отказе останови вызов Claude. Повторный вход нужен только если CLI на компьютере пользователя тоже сообщает об отсутствии входа.
+Если ты исполнитель поручения от Claude, верни ответ родительской сессии без обратного вызова.
+{END}
+"""
+    save(path, edit_block(old_text(path), block))
+    print("CLI Claude подключен. Правило действует в новых чатах Codex.")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disable", action="store_true", help="Отключить личное правило")
+    parser.add_argument("--codex", action="store_true", help="Настроить вызов Claude CLI из Codex")
     args = parser.parse_args()
+    if args.codex:
+        configure_codex(args.disable)
+        return
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude")).expanduser().resolve()
     private = config / "codex-delegation-kit"
     helper = private / "read"
