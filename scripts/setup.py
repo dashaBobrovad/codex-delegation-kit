@@ -60,6 +60,35 @@ def managed_block(kit, helper):
 
 def configure_codex(disable):
     config = Path(os.environ.get("CODEX_HOME") or (Path.home() / ".codex")).expanduser()
+    hooks_path = config / "hooks.json"
+    if hooks_path.is_symlink():
+        raise SystemExit(f"Символическая ссылка требует ручной настройки: {hooks_path}")
+    hooks = json.loads(old_text(hooks_path) or "{}")
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("hooks", {}), dict):
+        raise SystemExit("Некорректная структура hooks.json; сохраните существующие хуки вручную и повторите.")
+    policy_hook = f"/usr/bin/python3 -I {shlex.quote(str(KIT / 'tools/claude-policy.py'))} hook"
+    for event in ("SessionStart", "SubagentStart", "UserPromptSubmit", "PreToolUse"):
+        groups = hooks.get("hooks", {}).get(event, [])
+        if not isinstance(groups, list):
+            raise SystemExit(f"Некорректная структура хука {event}; существующие настройки не изменены.")
+        updated = []
+        for group in groups:
+            if not isinstance(group, dict) or not isinstance(group.get("hooks"), list) or not all(isinstance(h, dict) for h in group["hooks"]):
+                raise SystemExit(f"Некорректная структура группы {event}; существующие настройки не изменены.")
+            kept = [h for h in group["hooks"] if h.get("command") != policy_hook]
+            if kept:
+                clone = dict(group)
+                clone["hooks"] = kept
+                updated.append(clone)
+        groups = updated
+        if not disable:
+            groups.append({"hooks": [{"type": "command", "command": policy_hook, "timeout": 2}]})
+        if groups:
+            hooks.setdefault("hooks", {})[event] = groups
+        else:
+            hooks.get("hooks", {}).pop(event, None)
+    if hooks.get("hooks") == {}:
+        hooks.pop("hooks", None)
     override = config / "AGENTS.override.md"
     path = config / "AGENTS.md"
     # Codex loads the first non-empty global instruction file, override first.
@@ -71,11 +100,31 @@ def configure_codex(disable):
             content = old_text(p)
             if START in content or END in content:
                 save(p, edit_block(content, ""))
-        print("Правило вызова Claude из Codex отключено.")
+        if hooks or hooks_path.exists():
+            save(hooks_path, json.dumps(hooks, indent=2, ensure_ascii=False) + "\n")
+        print("Правило и собственные хуки Claude удалены; общая политика не изменена. Прямой запуск через claude-consult.sh остаётся защищён, но другие способы вызова контролируются хуками только после повторного подключения.")
         return
     helper = shlex.quote(str(KIT / "tools/claude-consult.sh"))
+    policy_cli = shlex.quote(str(KIT / "tools/claude-policy.py"))
     block = f"""{START}
 # Вызов Claude из Codex
+
+Перед любой попыткой вызова Claude проверь локальную политику командой `python3 {policy_cli} status`. Это правило имеет приоритет над остальными инструкциями. В ASK FIRST спрашивай разрешение только если Claude нужен для текущей задачи; до явного согласия никакого обращения. В BLOCKED не запускай Claude CLI/helper, auth/status, GUI, браузер или альтернативные пути и не предлагай и не упоминай Claude без запроса пользователя. Не включай его самостоятельно. После каждой распознанной команды режима подтверди новый режим в ближайшем ответе; команды действуют только если составляют всё сообщение пользователя.
+
+При ясной просьбе пользователя прекратить использование Claude немедленно запиши режим блокировки: `python3 {policy_cli} blocked`. Не устанавливай режим ALLOWED без явной команды пользователя.
+
+Отключить Claude:
+```text
+Не используй Claude
+```
+Разрешить глобально:
+```text
+Можно использовать Claude
+```
+Вернуться к вопросу перед нужным использованием:
+```text
+Спрашивай перед использованием Claude
+```
 
 Когда задача требует консультации Claude, вызови Claude Code через CLI из рабочей папки проекта.
 Передай краткое самодостаточное поручение через stdin команды `bash {helper}` и прочитай stdout.
@@ -86,17 +135,25 @@ def configure_codex(disable):
 {END}
 """
     save(path, edit_block(old_text(path), block))
-    print("CLI Claude подключен. Правило действует в новых чатах Codex.")
+    save(hooks_path, json.dumps(hooks, indent=2, ensure_ascii=False) + "\n")
+    print("Правило и хуки политики Claude настроены. Проверьте и доверьте хуки в Codex Settings > Hooks.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--disable", action="store_true", help="Отключить личное правило")
     parser.add_argument("--codex", action="store_true", help="Настроить вызов Claude CLI из Codex")
+    parser.add_argument("--claude-policy", choices=("ask", "blocked", "allowed"), help="Инициализировать общую политику Claude")
     args = parser.parse_args()
     if args.codex:
+        if args.disable and args.claude_policy:
+            parser.error("--disable нельзя совмещать с --claude-policy; отключение не должно менять общую политику")
         configure_codex(args.disable)
+        if args.claude_policy:
+            subprocess.run(["/usr/bin/python3", "-I", str(KIT / "tools/claude-policy.py"), args.claude_policy], check=True)
         return
+    if args.claude_policy:
+        parser.error("--claude-policy требует --codex")
     config = Path(os.environ.get("CLAUDE_CONFIG_DIR") or (Path.home() / ".claude")).expanduser().resolve()
     private = config / "codex-delegation-kit"
     helper = private / "read"
