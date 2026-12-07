@@ -16,14 +16,35 @@ if [[ "$policy_output" != *'ALLOWED'* ]]; then
   echo 'Claude is not authorized by the current per-user policy.' >&2
   exit 77
 fi
-tools=""
-if [[ ${1:-} == --read-project ]]; then
-  tools=Read
-  shift
-fi
-if [[ $# != 0 || -t 0 ]]; then
-  echo 'Usage: bash tools/claude-consult.sh [--read-project] < brief.txt' >&2
+usage() {
+  echo 'Usage: bash tools/claude-consult.sh [--read-project] [--model MODEL] [--effort LEVEL] < brief.txt' >&2
   exit 2
-fi
+}
+
+tools=""
+model=claude-opus-5-5
+effort=high
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --read-project)
+      tools=Read
+      shift
+      ;;
+    --model)
+      [[ -n ${2:-} && $2 != -* ]] || usage
+      model=$2
+      shift 2
+      ;;
+    --effort)
+      [[ -n ${2:-} && $2 != -* ]] || usage
+      effort=$2
+      shift 2
+      ;;
+    *) usage ;;
+  esac
+done
+[[ ! -t 0 ]] || usage
+
 exec claude --print --safe-mode --restricted --strict-mcp-config \
-  --tools "$tools" --permission-prompts none --no-session-persistence
+  --tools "$tools" --permission-prompts none --no-session-persistence \
+  --model "$model" --effort "$effort"

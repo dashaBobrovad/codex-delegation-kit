@@ -99,11 +99,18 @@ class ConsultTests(unittest.TestCase):
             fake.chmod(0o700)
             Path(work / "home").mkdir()
             subprocess.run([sys.executable, str(ROOT / "tools/claude-policy.py"), "allowed"], env=dict(os.environ, HOME=str(work / "home")), check=True, capture_output=True)
-            for status, options, tools in [(0, [], ""), (1, [], ""), (0, ["--read-project"], "Read")]:
-                env = dict(os.environ, HOME=str(work / "home"), PATH=directory, STATUS=str(status))
-                Path(env["HOME"]).mkdir(exist_ok=True)
+            cases = [
+                (0, [], "", "claude-opus-5-5", "high"),
+                (1, [], "", "claude-opus-5-5", "high"),
+                (0, ["--read-project"], "Read", "claude-opus-5-5", "high"),
+                (0, ["--model", "claude-sonnet-5-5"], "", "claude-sonnet-5-5", "high"),
+                (0, ["--effort", "medium"], "", "claude-opus-5-5", "medium"),
+                (0, ["--effort", "low", "--read-project", "--model", "sonnet"], "Read", "sonnet", "low"),
+            ]
+            env = dict(os.environ, HOME=str(work / "home"), PATH=directory, STATUS="0")
+            for status, options, tools, model, effort in cases:
                 cmd = ["/bin/bash", str(ROOT / "tools/claude-consult.sh")] + options
-                run = subprocess.run(cmd, env=env, input="Only this brief.", text=True, capture_output=True)
+                run = subprocess.run(cmd, env=dict(env, STATUS=str(status)), input="Only this brief.", text=True, capture_output=True)
                 self.assertEqual(run.returncode, status, run.stderr)
                 args, brief = json.loads(run.stdout)
                 self.assertEqual(brief, "Only this brief.")
@@ -111,3 +118,13 @@ class ConsultTests(unittest.TestCase):
                 self.assertIn("--safe-mode", args)
                 self.assertIn("--strict-mcp-config", args)
                 self.assertEqual(args[args.index("--tools") + 1], tools)
+                self.assertEqual(args[args.index("--model") + 1], model)
+                self.assertEqual(args[args.index("--effort") + 1], effort)
+
+            for options in [["--model"], ["--effort", "--read-project"], ["--tools", "Bash"]]:
+                with self.subTest(options=options):
+                    cmd = ["/bin/bash", str(ROOT / "tools/claude-consult.sh")] + options
+                    run = subprocess.run(cmd, env=env, input="Only this brief.", text=True, capture_output=True)
+                    self.assertEqual(run.returncode, 2, run.stderr)
+                    self.assertEqual(run.stdout, "")
+                    self.assertIn("Usage:", run.stderr)
